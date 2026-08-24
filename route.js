@@ -1,50 +1,78 @@
 import { NextResponse } from "next/server";
-import { getSearches, saveSearches, appendFeedPosts } from "@/lib/store";
-import { advancedSearch, buildBoundedQuery } from "@/lib/twitterapi";
+import { getSearches, saveSearches } from "@/lib/store";
+import { naturalLanguageToQuery } from "@/lib/nlparse";
 
-// Triggered either by the "Check now" button or a scheduled function.
-// Runs every active search against TwitterAPI.io, tags results with which
-// saved search matched, dedupes against the seen-ID set, and stores fresh
-// posts in the feed.
-export async function POST() {
-  const apiKey = process.env.TWITTERAPI_IO_KEY;
-  if (!apiKey) {
-    return NextResponse.json(
-      { error: "TWITTERAPI_IO_KEY is not set in the environment." },
-      { status: 500 }
-    );
+export async function GET() {
+  const searches = await getSearches();
+  return NextResponse.json({ searches });
+}
+
+// Create a new saved search. Body: { label, mode: "nl"|"keyword", input }
+// Note: the stored `query` is the base operator string only. The
+// -is:retweet exclusion and since_time bound are applied at poll time
+// (see lib/twitterapi.js buildBoundedQuery), not here, so they always
+// reflect the most recent check regardless of when the search was created.
+export async function POST(req) {
+  const body = await req.json();
+  const { label, mode, input } = body;
+
+  if (!input || !input.trim()) {
+    return NextResponse.json({ error: "Search text is required" }, { status: 400 });
   }
+
+  const query =
+    mode === "nl"
+      ? await naturalLanguageToQuery(input, process.env.ANTHROPIC_API_KEY)
+      : input.trim();
 
   const searches = await getSearches();
-  const active = searches.filter((s) => s.active);
+  const newSearch = {
+    id: crypto.randomUUID(),
+    label: label?.trim() || input.trim().slice(0, 60),
+    mode: mode === "nl" ? "nl" : "keyword",
+    input: input.trim(),
+    query,
+    active: true,
+    createdAt: new Date().toISOString(),
+    lastCheckedAt: null,
+  };
 
-  let totalAdded = 0;
-  const results = [];
-
-  for (const search of active) {
-    try {
-      const sinceUnix = search.lastCheckedAt
-        ? Math.floor(new Date(search.lastCheckedAt).getTime() / 1000)
-        : null;
-      const boundedQuery = buildBoundedQuery(search.query, sinceUnix);
-
-      const { tweets } = await advancedSearch(boundedQuery, apiKey, {
-        queryType: "Latest",
-      });
-
-      const tagged = tweets.map((t) => ({ ...t, matchedSearch: search.label }));
-      const { added } = await appendFeedPosts(tagged);
-
-      totalAdded += added;
-      results.push({ id: search.id, label: search.label, found: tweets.length, added });
-
-      search.lastCheckedAt = new Date().toISOString();
-    } catch (err) {
-      results.push({ id: search.id, label: search.label, error: String(err.message || err) });
-    }
-  }
-
+  searches.unshift(newSearch);
   await saveSearches(searches);
 
-  return NextResponse.json({ totalAdded, results, checkedAt: new Date().toISOString() });
+  return NextResponse.json({ search: newSearch });
+}
+
+// Update a search (toggle active, edit label/input). Body: { id, ...patch }
+export async function PATCH(req) {
+  const body = await req.json();
+  const { id, ...patch } = body;
+
+  const searches = await getSearches();
+  const idx = searches.findIndex((s) => s.id === id);
+  if (idx === -1) {
+    return NextResponse.json({ error: "Search not found" }, { status: 404 });
+  }
+
+  // If the input text changed, re-derive the query.
+  if (patch.input && patch.input !== searches[idx].input) {
+    patch.query =
+      searches[idx].mode === "nl"
+        ? await naturalLanguageToQuery(patch.input, process.env.ANTHROPIC_API_KEY)
+        : patch.input;
+  }
+
+  searches[idx] = { ...searches[idx], ...patch };
+  await saveSearches(searches);
+
+  return NextResponse.json({ search: searches[idx] });
+}
+
+// Delete a search. Body: { id }
+export async function DELETE(req) {
+  const { id } = await req.json();
+  const searches = await getSearches();
+  const filtered = searches.filter((s) => s.id !== id);
+  await saveSearches(filtered);
+  return NextResponse.json({ ok: true });
 }
