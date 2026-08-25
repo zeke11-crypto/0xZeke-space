@@ -7,23 +7,22 @@ who to message.
 
 ## What it costs to run
 
-- **TwitterAPI.io** (the data source): free trial credits cover roughly the
-  first 1,000 tweet reads while you set this up and demo it. After that,
-  about $0.00015 per tweet *returned* — a monitoring workload with a handful
-  of searches checked every few minutes runs to low single-digit dollars a
-  month, not a subscription.
+- **X API** (the data source): recent search requires at least the Basic
+  (paid) access tier on the X Developer Portal — the free tier does not
+  include search access. Check current pricing at
+  [developer.x.com](https://developer.x.com/en/portal/products).
 - **Claude (optional)**: only used if you add an `ANTHROPIC_API_KEY`, to turn
   natural-language descriptions into better search queries. Skip it and the
   app falls back to a free built-in keyword parser — everything still works.
 - **Hosting (Netlify)**: free tier.
 
-So: free to deploy and demo, pennies to run at real volume.
+## 1. Get an X API bearer token
 
-## 1. Get a TwitterAPI.io key
-
-1. Go to [twitterapi.io](https://twitterapi.io), sign up (email only, no
-   card required to start).
-2. Copy your API key from the dashboard.
+1. Go to the [X Developer Portal](https://developer.x.com), create a
+   project + app, and subscribe to at least the Basic access tier (required
+   for recent search).
+2. Copy the App-only OAuth2 Bearer Token from your app's "Keys and tokens"
+   page.
 
 ## 2. Deploy
 
@@ -33,7 +32,7 @@ So: free to deploy and demo, pennies to run at real volume.
    `netlify.toml` and build it automatically.
 3. Before the first deploy finishes, go to **Site configuration →
    Environment variables** and add:
-   - `TWITTERAPI_IO_KEY` — required
+   - `X_API_BEARER_TOKEN` — required
    - `ANTHROPIC_API_KEY` — optional, only if you want Claude-powered NL
      parsing instead of the free fallback
 4. Deploy. You'll get a public URL like `https://your-site.netlify.app` —
@@ -64,9 +63,8 @@ the environment variables above.
 ## How it's built
 
 - **Next.js** (App Router) — UI + API routes, deployed on Netlify.
-- **`lib/twitterapi.js`** — calls TwitterAPI.io's
-  `/twitter/tweet/advanced_search` endpoint directly (verified against their
-  live docs, not guessed).
+- **`lib/xapi.js`** — calls the official X API v2 `/2/tweets/search/recent`
+  endpoint directly, authenticated with a Bearer token.
 - **`lib/nlparse.js`** — natural language → search-operator string, via
   Claude if you've added a key, otherwise a keyword-extraction heuristic.
 - **`lib/store.js`** — persistence via Netlify Blobs (survives across
@@ -74,18 +72,18 @@ the environment variables above.
   under `.local-data/` when running with `next dev` so you can develop
   before ever deploying.
 - **`app/api/poll/route.js`** — the actual scan: runs every active search,
-  bounds it to posts newer than the last check via the `since_time:`
-  operator, dedupes against already-seen post IDs, and appends fresh matches
-  to the feed.
+  bounds it to posts newer than the last check via the `start_time` request
+  parameter, dedupes against already-seen post IDs, and appends fresh
+  matches to the feed.
 
 If you ever want to swap data providers, the entire integration is isolated
-in `lib/twitterapi.js` — nothing else in the app needs to change.
+in `lib/xapi.js` — nothing else in the app needs to change.
 
 ## Local development
 
 ```bash
 npm install
-cp .env.example .env.local   # fill in TWITTERAPI_IO_KEY
+cp .env.example .env.local   # fill in X_API_BEARER_TOKEN
 npm run dev
 ```
 

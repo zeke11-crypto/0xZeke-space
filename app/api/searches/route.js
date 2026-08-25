@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getSearches, saveSearches } from "@/lib/store";
 import { naturalLanguageToQuery } from "@/lib/nlparse";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   const searches = await getSearches();
   return NextResponse.json({ searches });
@@ -9,9 +11,11 @@ export async function GET() {
 
 // Create a new saved search. Body: { label, mode: "nl"|"keyword", input }
 // Note: the stored `query` is the base operator string only. The
-// -is:retweet exclusion and since_time bound are applied at poll time
-// (see lib/twitterapi.js buildBoundedQuery), not here, so they always
-// reflect the most recent check regardless of when the search was created.
+// -is:retweet exclusion is applied at poll time (see lib/xapi.js
+// buildBoundedQuery), and the since-bound is applied via the API's
+// start_time parameter (see buildStartTime), not embedded in the query —
+// so they always reflect the most recent check regardless of when the
+// search was created.
 export async function POST(req) {
   const body = await req.json();
   const { label, mode, input } = body;

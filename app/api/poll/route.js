@@ -1,16 +1,16 @@
 import { NextResponse } from "next/server";
-import { getSearches, saveSearches, getFeed, saveFeed } from "@/lib/store";
-import { advancedSearch, buildBoundedQuery } from "@/lib/twitterapi";
+import { getSearches, saveSearches, getFeed, appendFeedPosts } from "@/lib/store";
+import { advancedSearch, buildBoundedQuery, buildStartTime } from "@/lib/xapi";
 
-// Runs every active search against TwitterAPI.io, dedupes against what's
-// already in the feed, and stores any new matches. Called by the client's
-// "check now" button / auto-poll timer, and optionally by the scheduled
-// Netlify function in the background.
+// Runs every active search against the official X API, dedupes against
+// what's already in the feed, and stores any new matches. Called by the
+// client's "check now" button / auto-poll timer, and optionally by the
+// scheduled Netlify function in the background.
 export async function POST() {
-  const apiKey = process.env.TWITTERAPI_IO_KEY;
-  if (!apiKey) {
+  const bearerToken = process.env.X_API_BEARER_TOKEN;
+  if (!bearerToken) {
     return NextResponse.json(
-      { error: "TWITTERAPI_IO_KEY is not set in environment variables." },
+      { error: "X_API_BEARER_TOKEN is not set in environment variables." },
       { status: 500 }
     );
   }
@@ -27,11 +27,12 @@ export async function POST() {
     const sinceUnixSeconds = s.lastCheckedAt
       ? Math.floor(new Date(s.lastCheckedAt).getTime() / 1000)
       : null;
-    const boundedQuery = buildBoundedQuery(s.query, sinceUnixSeconds);
+    const boundedQuery = buildBoundedQuery(s.query);
+    const startTime = buildStartTime(sinceUnixSeconds);
 
     try {
-      const { tweets } = await advancedSearch(boundedQuery, apiKey, {
-        queryType: "Latest",
+      const { tweets } = await advancedSearch(boundedQuery, bearerToken, {
+        startTime,
       });
 
       for (const t of tweets) {
@@ -47,8 +48,7 @@ export async function POST() {
   }
 
   if (newMatches.length) {
-    const updatedFeed = [...newMatches, ...feed].slice(0, 500);
-    await saveFeed(updatedFeed);
+    await appendFeedPosts(newMatches);
   }
   await saveSearches(searches);
 
