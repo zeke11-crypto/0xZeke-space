@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getSearches, saveSearches } from "@/lib/store";
 import { naturalLanguageToQuery } from "@/lib/nlparse";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   const searches = await getSearches();
   return NextResponse.json({ searches });
